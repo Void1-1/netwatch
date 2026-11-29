@@ -6,7 +6,7 @@ netwatch learns what "normal" network activity looks like for *each process* on 
 
 Everything runs and stays on your machine. netwatch makes no network calls of its own, and nothing it records is ever uploaded.
 
-> Status: early alpha. The end-to-end pipeline works and is tested; the fancier detector layers are stubs (see the [roadmap](#roadmap-in-active-development)).
+> Status: early alpha. The end-to-end pipeline works and is tested; all five detector layers are implemented; what comes next is on the [roadmap](#roadmap-in-active-development).
 
 ---
 
@@ -26,7 +26,7 @@ So netwatch connects **every connection to the process that made it** (name, exe
 
 <sub>The diagram is a [draw.io](https://app.diagrams.net) file: open [`docs/architecture.drawio.svg`](docs/architecture.drawio.svg) there (or with the draw.io editor extension) to edit it.</sub>
 
-**Windows** Raw connections are grouped into 5-minute windows per process. Each window gets a handful of interpretable features: connection count, distinct remote IPs and ports, how many of those are *new* for this process, time of day, how regular repeated connections to the same peer are (beaconing), and if the executable lives somewhere suspicious like `/tmp`.
+**Windows** Raw connections are grouped into 5-minute windows per process. Each window gets a handful of interpretable features: connection count, distinct remote IPs and ports, how many of those are *new* for this process, time of day, how regular repeated connections to the same peer are (beaconing), and if the executable lives somewhere suspicious like `/tmp`. Each window also keeps the order in which its destinations were contacted, and the peers the process has been reaching on a steady timer across windows (a check-in every ten minutes puts at most one connection in a window, so no single window can show it).
 
 **Layered detectors** Every detector implements the same interface: `fit(windows)`, `score(windows)` (higher = more anomalous) and `explain(window)` (plain-language reasons).
 
@@ -35,8 +35,8 @@ So netwatch connects **every connection to the process that made it** (name, exe
 | 1 | Novelty | New destinations, weighted by how unusual novelty is *for this process* (Poisson surprise vs. learned base rate) | done |
 | 1 | Baseline | Volume, fan-out and timing far outside the process's own range (robust z-scores): spikes, scans, clockwork beacons | done |
 | 2 | Isolation forest | Unusual *combinations* of window features, one forest per process | done |
-| 3 | Autoencoder | Correlations between features (reconstruction error) | stub |
-| 4 | Sequence model | Broken habits in the order of destinations; long-period beacons | stub |
+| 3 | Autoencoder | Features that do not go together the way they usually do (reconstruction error, one small network per process), and which feature is out of step | done |
+| 4 | Sequence model | Broken habits in the order of destinations (Markov model per process), and new timers that span windows: slow beacons | done |
 
 Why two simple detectors before the forest: an isolation forest only cuts within the range it saw in training, so a window *far* beyond that range scores about the same as the most extreme normal window. The baseline detector measures *how* out of character a window is, and both layers share per-process baselines to explain themselves.
 
@@ -58,16 +58,17 @@ pip install -e ".[dev]"
 netwatch demo
 ```
 
-`netwatch demo` generates ten days of realistic traffic for six fake processes (a browser, mail client, chat app, sync daemon, nightly updater, and occasional Python dev tool). The first day warms up the novelty memory, the next seven are training data, and the last two are replayed through the same live monitoring loop `netwatch watch` uses, with four attacks:
+`netwatch demo` generates ten days of realistic traffic for six fake processes (a browser, mail client, chat app, sync daemon, nightly updater, and occasional Python dev tool). The first day warms up the novelty memory, the next seven are training data, and the last two are replayed through the same live monitoring loop `netwatch watch` uses, with five attacks:
 
 | Attack | Visible Difference |
 | --- | --- |
 | Periodic beacon | `chatapp` checks in with a new host every ~30 s for two hours |
 | Large upload | `mailclient` opens 60 connections to a new host at 03:20 |
+| Slow beacon | `browser` checks in with a new host every ~10 minutes for six hours: nothing a single window shows |
 | `/tmp` dropper | an unknown binary in `/tmp/.cache` calls home on port 8443 |
 | Port scan | `python3` probes 150 ports on a LAN host in 90 seconds |
 
-It reports which were detected, with the reasons from the first alert, and how many alerts fired on normal windows (generally only a few of ~1,900, ~0.1-0.3%). A simulated reviewer labels each alert as it arrives, similarly to `netwatch label`. Pass `--no-review` for unattended behaviour: alerts stay open, and windows that only repeat an open alert's cause are attached rather than alerting again. Everything happens in an in-memory database; nothing is written to disk. Every synthetic remote address comes from a range reserved for documentation and benchmarking (RFC 5737, RFC 2544); the machine's own address and the port-scan target are private LAN addresses (RFC 1918). None of them is routable on the internet.
+It reports which were detected, with the reasons from the first alert, and how many alerts fired on normal windows (generally a handful of ~1,800, ~0.3-0.6%). A simulated reviewer labels each alert as it arrives, similarly to `netwatch label`. Pass `--no-review` for unattended behaviour: alerts stay open, and windows that only repeat an open alert's cause are attached rather than alerting again. Everything happens in an in-memory database; nothing is written to disk. Every synthetic remote address comes from a range reserved for documentation and benchmarking (RFC 5737, RFC 2544); the machine's own address and the port-scan target are private LAN addresses (RFC 1918). None of them is routable on the internet.
 
 ## Usage
 
@@ -112,8 +113,8 @@ The test suite does not require root or network connections; GitHub CI runs on m
 src/netwatch/
   collector/   psutil snapshot collector with process attribution
   storage/     SQLite schema and access layer
-  features/    windowing, encoders, time-decayed novelty memory
-  detectors/   common Detector ABC; novelty, baseline, isolation forest; stubs for layers 3-4
+  features/    windowing, encoders, time-decayed novelty memory, cross-window timer memory
+  detectors/   common Detector ABC; novelty, baseline, isolation forest, autoencoder, sequence
   scoring/     percentile normalisation and weighted-max combiner
   alerts/      deduplication of repeat alerts; terminal and macOS notification sinks
   feedback/    labels and the poisoning rule
@@ -125,8 +126,6 @@ src/netwatch/
 
 ## Roadmap (In Active Development)
 
-- **Layer 3: autoencoder** detector on window features (reconstruction error, per-feature explanations)
-- **Layer 4: sequence model** of each process's destination order, including beacons too slow to see inside one window.
 - **DNS name capture**, so reasons can cite `updates.example.com`, not an IP
 - **Byte counts**, for real upload/exfiltration volume over just connection counts
 - **GeoIP / ASN enrichment** from a local MaxMind database ([`scripts/download_geoip.sh`](scripts/download_geoip.sh) is stubbed)

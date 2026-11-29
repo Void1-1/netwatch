@@ -11,6 +11,9 @@ Scenario            What it looks like                  Should be caught by
 ==================  ==================================  ==========================
 periodic beacon     an existing app phones a new host   periodic timing, new IP
                     every ~30 s
+slow beacon         a busy app checks in with one       a timer that spans windows
+                    host every ~10 min                  (nothing else: one new IP
+                                                        is routine for a browser)
 large upload        a burst of parallel connections     connection-count spike,
                     to a new host (exfiltration)        new IP
 port scan           one process touches 150 ports on    distinct-port spike, new
@@ -107,6 +110,39 @@ def periodic_beacon(
         process_name,
         events,
         f"{process_name} beacons to {c2_ip}:{port} every ~{interval_seconds:g}s",
+    )
+
+
+def slow_beacon(
+    start: float,
+    *,
+    process_name: str = "browser",
+    c2_ip: str = "203.0.113.99",
+    port: int = 443,
+    interval_seconds: float = 600.0,
+    jitter_seconds: float = 20.0,
+    duration_seconds: float = 6 * HOUR,
+    seed: int = 4,
+    collector_interval: float = 5.0,
+) -> AttackInjection:
+    """a check-in too slow to show inside one window, hidden in a process that is always busy
+
+    One connection every ten minutes changes no count, and a single new address is nothing
+    unusual for a browser. The even spacing gives it away, and only across windows
+    """
+    rng = np.random.default_rng(seed)
+    profile = profile_by_name(process_name)
+    events: list[ConnectionEvent] = []
+    t = start
+    while t < start + duration_seconds:
+        stamp = quantize(t + rng.normal(0, jitter_seconds), collector_interval)
+        events.append(make_event(profile, stamp, c2_ip, port, rng))
+        t += interval_seconds
+    return _finish(
+        "slow beacon",
+        process_name,
+        events,
+        f"{process_name} checks in with {c2_ip}:{port} every ~{interval_seconds / 60:g} min",
     )
 
 
@@ -214,13 +250,14 @@ def tmp_dropper(
 
 
 def standard_attack_suite(test_start: float, seed: int = 0) -> list[AttackInjection]:
-    """the four reference attacks, spread over the first two test days
+    """the five reference attacks, spread over the first two test days
 
     Times are local and vary the context: one at night, one in the middle of a busy workday,
     and so on. Needs a test period of at least two days that starts at local midnight
     """
     return [
         large_upload(test_start + 3 * HOUR + 20 * 60, seed=seed + 1),
+        slow_beacon(test_start + 8 * HOUR + 40 * 60, seed=seed + 4),
         periodic_beacon(test_start + 13 * HOUR + 10 * 60, seed=seed),
         tmp_dropper(test_start + DAY + 1 * HOUR + 30 * 60, seed=seed + 3),
         port_scan(test_start + DAY + 11 * HOUR + 5 * 60, seed=seed + 2),

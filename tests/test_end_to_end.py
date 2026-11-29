@@ -35,6 +35,7 @@ def test_every_injected_attack_is_detected(demo) -> None:
     report, _ = demo
     assert [o.attack.kind for o in report.outcomes] == [
         "large upload",
+        "slow beacon",
         "periodic beacon",
         "/tmp dropper",
         "port scan",
@@ -55,6 +56,7 @@ def test_long_running_attacks_alert_in_most_of_their_windows(demo) -> None:
     [
         ("periodic beacon", "connections are highly periodic (possible beaconing)"),
         ("periodic beacon", "first connection from this process to 203.0.113.7"),
+        ("slow beacon", "contacts 203.0.113.99 like clockwork, about every 10 minutes"),
         ("large upload", "first connection from this process to 203.0.113.42"),
         ("large upload", "connection count"),
         ("/tmp dropper", "was never seen during training"),

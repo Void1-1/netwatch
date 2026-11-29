@@ -88,6 +88,33 @@ class WindowFeatures:
         return cls(**{name: data[name] for name in cls.names()})
 
 
+class Destination(NamedTuple):
+    """a peer address and port"""
+
+    remote_ip: str
+    remote_port: int
+
+    def __str__(self) -> str:
+        host = f"[{self.remote_ip}]" if ":" in self.remote_ip else self.remote_ip
+        return f"{host}:{self.remote_port}"
+
+
+class Cadence(NamedTuple):
+    """a peer that a process contacts a timer, measured across windows
+
+    attributes:
+        remote_ip: the peer
+        period_seconds: mean gap between the most recent contacts
+        variance: normalised variance of those gaps
+        contacts: how many contacts the gaps were measured over
+    """
+
+    remote_ip: str
+    period_seconds: float
+    variance: float
+    contacts: int
+
+
 @dataclass(frozen=True, slots=True)
 class FeatureWindow:
     """a process's activity over a fixed time window
@@ -104,6 +131,8 @@ class FeatureWindow:
         remote_ports: every distinct peer port contacted, sorted
         new_remote_ips: subset of ``remote_ips`` that was new
         new_remote_ports: subset of ``remote_ports`` that was new
+        destination_sequence: destinations in the order they were contacted
+        steady_contacts: peers contacted in this window that the process has been reaching on a steady timer
     """
 
     process_name: str
@@ -115,6 +144,8 @@ class FeatureWindow:
     remote_ports: tuple[int, ...] = ()
     new_remote_ips: tuple[str, ...] = ()
     new_remote_ports: tuple[int, ...] = ()
+    destination_sequence: tuple[Destination, ...] = ()
+    steady_contacts: tuple[Cadence, ...] = ()
 
     @property
     def key(self) -> tuple[str, float]:
@@ -129,6 +160,27 @@ class FeatureWindow:
             "remote_ports": list(self.remote_ports),
             "new_remote_ips": list(self.new_remote_ips),
             "new_remote_ports": list(self.new_remote_ports),
+            "destination_sequence": [list(d) for d in self.destination_sequence],
+            "steady_contacts": [list(c) for c in self.steady_contacts],
+        }
+
+    @classmethod
+    def context_from_dict(cls, context: dict[str, Any]) -> dict[str, Any]:
+        """the keyword arguments :meth:`context_dict` was made from"""
+        return {
+            "exe_path": context.get("exe_path"),
+            "remote_ips": tuple(context.get("remote_ips", ())),
+            "remote_ports": tuple(context.get("remote_ports", ())),
+            "new_remote_ips": tuple(context.get("new_remote_ips", ())),
+            "new_remote_ports": tuple(context.get("new_remote_ports", ())),
+            "destination_sequence": tuple(
+                Destination(str(ip), int(port))
+                for ip, port in context.get("destination_sequence", ())
+            ),
+            "steady_contacts": tuple(
+                Cadence(str(ip), float(period), float(variance), int(contacts))
+                for ip, period, variance, contacts in context.get("steady_contacts", ())
+            ),
         }
 
 

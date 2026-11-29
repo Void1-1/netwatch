@@ -268,17 +268,12 @@ class Database:
 
     @staticmethod
     def _row_to_window(row: sqlite3.Row) -> FeatureWindow:
-        context = json.loads(row["context"])
         return FeatureWindow(
             process_name=row["process_name"],
             window_start=row["window_start"],
             window_end=row["window_end"],
             features=WindowFeatures.from_dict(json.loads(row["features"])),
-            exe_path=context.get("exe_path"),
-            remote_ips=tuple(context.get("remote_ips", ())),
-            remote_ports=tuple(context.get("remote_ports", ())),
-            new_remote_ips=tuple(context.get("new_remote_ips", ())),
-            new_remote_ports=tuple(context.get("new_remote_ports", ())),
+            **FeatureWindow.context_from_dict(json.loads(row["context"])),
         )
 
     def query_windows(

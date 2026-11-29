@@ -6,7 +6,15 @@ import sqlite3
 
 import pytest
 
-from netwatch.models import Alert, AlertStatus, Label, NoveltyRecord, Verdict
+from netwatch.models import (
+    Alert,
+    AlertStatus,
+    Cadence,
+    Destination,
+    Label,
+    NoveltyRecord,
+    Verdict,
+)
 from netwatch.storage.db import Database
 
 
@@ -82,9 +90,14 @@ def test_windows_round_trip_and_upsert(db: Database, make_window, noon) -> None:
         remote_ips=("192.0.2.1",),
         remote_ports=(443,),
         new_remote_ips=("192.0.2.1",),
+        destination_sequence=(Destination("192.0.2.1", 443), Destination("2001:db8::1", 53)),
+        steady_contacts=(Cadence("192.0.2.1", 600.0, 0.004, 8),),
     )
     db.upsert_windows([window])
-    assert db.get_window("app", noon) == window
+    stored = db.get_window("app", noon)
+    assert stored == window
+    assert isinstance(stored.destination_sequence[0], Destination)
+    assert isinstance(stored.steady_contacts[0], Cadence)
 
     replacement = make_window("app", noon, connection_count=9)
     db.upsert_windows([replacement])
@@ -92,6 +105,20 @@ def test_windows_round_trip_and_upsert(db: Database, make_window, noon) -> None:
     assert db.get_window("app", noon) == replacement
     assert db.window_time_bounds() == (noon, noon + 300)
     assert db.get_window("app", noon + 300) is None
+
+
+def test_windows_stored_by_an_older_version_still_load(db: Database, make_window, noon) -> None:
+    """context is JSON, so a window stored before a context field existed lacks its key"""
+    db.upsert_windows([make_window("app", noon, remote_ips=("192.0.2.1",))])
+    db.conn.execute(
+        "UPDATE windows SET context = ?",
+        ('{"exe_path": "/usr/bin/app", "remote_ips": ["192.0.2.1"]}',),
+    )
+    window = db.get_window("app", noon)
+    assert window is not None
+    assert window.remote_ips == ("192.0.2.1",)
+    assert window.destination_sequence == ()
+    assert window.steady_contacts == ()
 
 
 def test_alerts_and_status_updates(db: Database, noon) -> None:

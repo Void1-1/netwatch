@@ -6,8 +6,8 @@
    * :class:`BaselineDetector`: more connections, more destinations or steadier timing than usual
 
 2. :class:`IsolationForestDetector`: unusual *combinations* of window features
-3. :class:`AutoencoderDetector`: planned
-4. :class:`SequenceDetector`: planned
+3. :class:`AutoencoderDetector`: features that do not fit together the way they usually do
+4. :class:`SequenceDetector`: destinations contacted out of their usual order, and timers slower than one window
 
 :func:`build_detectors` creates the detectors that are enabled in the ``detectors:`` config
 """
@@ -36,7 +36,7 @@ __all__ = [
 
 
 def build_detectors(config: DetectorsConfig) -> list[Detector]:
-    """instantiate enabled, implemented detector from config"""
+    """instantiate the enabled detectors from config, in layer order"""
     detectors: list[Detector] = []
     if config.novelty.enabled:
         detectors.append(
@@ -54,6 +54,19 @@ def build_detectors(config: DetectorsConfig) -> list[Detector]:
                 min_windows_per_process=forest.min_windows_per_process,
                 random_state=forest.random_state,
             )
+        )
+    if config.autoencoder.enabled:
+        autoencoder = config.autoencoder
+        detectors.append(
+            AutoencoderDetector(
+                hidden_units=autoencoder.hidden_units,
+                min_windows_per_process=autoencoder.min_windows_per_process,
+                random_state=autoencoder.random_state,
+            )
+        )
+    if config.sequence.enabled:
+        detectors.append(
+            SequenceDetector(min_windows_per_process=config.sequence.min_windows_per_process)
         )
     return detectors
 

@@ -13,7 +13,14 @@ import numpy as np
 import pytest
 
 from netwatch.alerts.base import CollectingSink
-from netwatch.alerts.dedup import OpenAlert, covers, find_repeated, is_repeat, reason_kind
+from netwatch.alerts.dedup import (
+    OpenAlert,
+    covers,
+    find_repeated,
+    is_repeat,
+    reason_amounts,
+    reason_kind,
+)
 from netwatch.detectors.base import Detector
 from netwatch.features.novelty import NoveltyTracker, PairKind
 from netwatch.features.windowing import WindowBuilder, window_start_for
@@ -111,6 +118,26 @@ def test_only_amounts_are_compared_loosely() -> None:
     assert not covers(hour, hour.replace("03:00-04:00", "04:00-05:00"))
     assert not covers("executable is running from /tmp/a1", "executable is running from /tmp/a2")
     assert not covers(SPIKE, "connections are highly periodic (possible beaconing)")
+
+
+def test_reasons_of_the_autoencoder_and_sequence_layers_compare_by_kind() -> None:
+    """their reasons quote amounts too, and name addresses that must match exactly"""
+    timer = "contacts 203.0.113.99 like clockwork, about every 10 minutes (possible beaconing)"
+    assert reason_amounts(timer) == (10.0,)
+    assert covers(timer, timer.replace("10 minutes", "11 minutes"))
+    assert not covers(timer, timer.replace("10 minutes", "45 minutes"))
+    assert not covers(timer, timer.replace("203.0.113.99", "203.0.113.98"))
+    assert not covers(timer, timer.replace("10 minutes", "10 seconds"))
+
+    step = "after 192.0.2.60:993 this process has never gone to 192.0.2.62:443"
+    assert reason_amounts(step) == ()
+    assert not covers(step, step.replace("192.0.2.62:443", "192.0.2.62:8443"))
+    assert reason_amounts("connected to [2001:db8::1]:443, and this process rarely goes") == ()
+
+    rebuilt = "47 connections where the rest of this window's activity suggests about 12"
+    assert reason_amounts(rebuilt) == (47.0, 12.0)
+    assert covers(rebuilt, rebuilt.replace("47", "52").replace("12", "14"))
+    assert not covers(rebuilt, rebuilt.replace("47", "400"))
 
 
 def test_only_open_alerts_absorb_repeats(make_window, noon, parent) -> None:

@@ -47,7 +47,7 @@ def test_every_address_is_reserved_and_never_routable() -> None:
 def test_attack_suite_ground_truth_matches_its_events() -> None:
     start = default_start()
     injections = standard_attack_suite(start)
-    assert len(injections) == 4
+    assert len(injections) == 5
     for injection in injections:
         attack = injection.attack
         assert injection.events

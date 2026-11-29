@@ -133,6 +133,63 @@ def test_a_slot_that_only_just_ended_is_left_to_settle(make_event, noon, monkeyp
         assert len(score_closed_slots(db, monitor, tracker)) == 1
 
 
+# timers that span windows
+
+
+def beacon_events(make_event, start: float, count: int) -> list:
+    """one connection to ``GOOD`` every ten minutes: every other slot, never twice in one"""
+    return [make_event(start + 1 + 600 * i, "app", remote_ip=GOOD) for i in range(count)]
+
+
+def test_batch_windowing_finds_timers_and_resumes_from_stored_events(make_event, noon) -> None:
+    """``build-windows`` run once a day must not lose the contacts of the day before"""
+    start = window_start_for(noon, 300)
+    events = beacon_events(make_event, start, 10)
+    with Database.open(":memory:") as db:
+        db.insert_events(events)
+        tracker, builder = NoveltyTracker(), WindowBuilder()
+        # the first run stops after six contacts: too few to call it a timer
+        early = build_pending_windows(db, tracker, builder, until=events[6].timestamp)
+        assert len(early) == 6
+        assert not any(w.steady_contacts for w in early)
+        # the second run sees four more, and knows about the first six from the events table
+        late = build_pending_windows(db, tracker, builder, until=start + 6000)
+        assert [bool(w.steady_contacts) for w in late] == [False, True, True, True]
+        assert late[-1].steady_contacts[0].period_seconds == 600
+        assert db.get_window("app", late[-1].window_start) == late[-1]
+
+
+def test_monitor_rebuilds_contact_memory_from_stored_events(make_event, noon) -> None:
+    """a restarted ``watch`` has no memory of its own: the timer must not start from zero"""
+    start = window_start_for(noon, 300)
+    events = beacon_events(make_event, start, 9)
+    with Database.open(":memory:") as db:
+        db.insert_events(events)
+        tracker = NoveltyTracker()
+        build_pending_windows(db, tracker, WindowBuilder(), until=events[7].timestamp)
+
+        monitor = make_monitor(db, tracker, CollectingSink())
+        scored = score_pending_events(db, monitor, until=start + 6000)
+        assert [bool(s.window.steady_contacts) for s in scored] == [True, True]
+
+
+def test_monitor_remembers_contacts_of_slots_another_command_scored(make_event, noon) -> None:
+    start = window_start_for(noon, 300)
+    events = beacon_events(make_event, start, 9)
+    with Database.open(":memory:") as db:
+        db.insert_events(events)
+        tracker = NoveltyTracker()
+        watch = make_monitor(db, tracker, CollectingSink())
+        batch = make_monitor(db, tracker, CollectingSink())
+        assert len(watch.process_events(events[:4])) == 4
+        assert len(batch.process_events(events[4:8])) == 4
+        # `watch` is handed the slots `batch` already scored: it skips them but notes the
+        # contacts, so the ninth one completes the timer
+        assert watch.process_events(events[4:8]) == []
+        (last,) = watch.process_events(events[8:])
+        assert len(last.window.steady_contacts) == 1
+
+
 def test_a_slot_another_command_scored_is_not_scored_again(make_event, noon) -> None:
     """``build-windows`` can reach a slot just before a running ``watch`` closes it"""
     start = window_start_for(noon, 300)

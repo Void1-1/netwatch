@@ -4,7 +4,7 @@ The demo runs the real pipeline (storage, windowing, novelty memory, training wi
 rule, live monitoring) on synthetic data. Doesn't need root, network or real traffic:
 
 1. Generate several days of normal traffic for a few fake processes.
-2. Inject the four reference attacks into the final ("live") days.
+2. Inject the five reference attacks into the final ("live") days.
 3. Store everything in an in-memory SQLite database.
 4. Window the warm-up and training days, then train the detectors.
 5. Replay the live days slot by slot through :class:`~netwatch.pipeline.Monitor`, the same

@@ -2,6 +2,7 @@
 
 * :func:`store_new_connections` - collector -> storage, once per connection even with two
   collectors on one database.
+* :func:`seed_cadence` - storage -> the memory of contact times that span windows.
 * :func:`build_pending_windows` - storage -> features (batch, before a model).
 * :func:`select_training_windows` - warm-up skip + the poisoning rule.
 * :func:`train_model` - fit every detector, then the combiner on their scores.
@@ -31,6 +32,7 @@ from netwatch.alerts.dedup import OpenAlert, find_repeated
 from netwatch.collector.psutil_collector import PsutilCollector
 from netwatch.config import Config
 from netwatch.detectors import Detector, build_detectors, detector_weights
+from netwatch.features.cadence import CadenceTracker
 from netwatch.features.novelty import NoveltyTracker
 from netwatch.features.windowing import WindowBuilder, window_start_for
 from netwatch.feedback.labels import build_training_set, forget_suspicious_destinations
@@ -97,6 +99,11 @@ def sync_tracker(db: Database, tracker: NoveltyTracker, now: float | None = None
         db.save_novelty(tracker.to_records())
 
 
+def seed_cadence(db: Database, cadence: CadenceTracker, before: float) -> None:
+    """rebuild ``cadence`` from the stored events of its horizon to ``before``"""
+    cadence.observe_events(db.query_events(start=before - cadence.horizon_seconds, end=before))
+
+
 # Collecting
 
 
@@ -160,7 +167,12 @@ def build_pending_windows(
         if pending is None or db.event_time_bounds() is None:
             return []
         start, end = pending
-        windows = builder.build(db.query_events(start=start, end=end), tracker, update_tracker=True)
+        cadence = CadenceTracker()
+        if start is not None:
+            seed_cadence(db, cadence, before=start)
+        windows = builder.build(
+            db.query_events(start=start, end=end), tracker, update_tracker=True, cadence=cadence
+        )
         db.upsert_windows(windows)
         db.set_meta(WINDOWED_UNTIL_KEY, repr(end))
     return windows
@@ -353,6 +365,9 @@ class Monitor:
     that is already windowed is skipped, so two commands sharing a database never score the
     same slot twice.
 
+    Contact times for timers that span windows are kept in ``cadence``. With a database it is
+    rebuilt from the stored events before the first slot (:func:`seed_cadence`).
+
     The monitor never saves ``tracker``: ``netwatch watch`` syncs it with the database around
     every slot (:func:`sync_tracker`).
     """
@@ -372,6 +387,8 @@ class Monitor:
         self.alert_threshold = alert_threshold
         self.sinks = list(sinks)
         self.db = db
+        self.cadence = CadenceTracker()
+        self._cadence_seeded = db is None
         self._raised: dict[str, list[OpenAlert]] = defaultdict(list)
 
     def process_events(self, events: Iterable[ConnectionEvent]) -> list[ScoredWindow]:
@@ -390,7 +407,10 @@ class Monitor:
             results = self._score_slot(events)
         else:
             with self.db.write_lock():
+                self._seed_cadence(events)
                 if self._already_windowed(events):
+                    # scored by another command, but its contacts still happened
+                    self.cadence.observe_events(events)
                     return []
                 results = self._score_slot(events)
                 self._store(results)
@@ -399,6 +419,14 @@ class Monitor:
                 for sink in self.sinks:
                     sink.emit(result.alert)
         return results
+
+    def _seed_cadence(self, events: Sequence[ConnectionEvent]) -> None:
+        """before the first slot, load the contact times that led up to it"""
+        if self._cadence_seeded or self.db is None or not events:
+            return
+        slot_start = window_start_for(events[0].timestamp, self.builder.window_seconds)
+        seed_cadence(self.db, self.cadence, before=slot_start)
+        self._cadence_seeded = True
 
     def _already_windowed(self, events: Sequence[ConnectionEvent]) -> bool:
         """whether another command got to this slot first
@@ -412,7 +440,11 @@ class Monitor:
 
     def _score_slot(self, events: Sequence[ConnectionEvent]) -> list[ScoredWindow]:
         """window and score one slot, deciding per window: quiet, new alert or repeat"""
-        windows = self.builder.build(events, self.tracker, update_tracker=False)
+        windows = self.builder.build(
+            events, self.tracker, update_tracker=False, cadence=self.cadence
+        )
+        if events:
+            self.cadence.prune(max(e.timestamp for e in events))
         results: list[ScoredWindow] = []
         for window, score in zip(windows, self.model.score(windows), strict=True):
             if score.combined < self.alert_threshold:

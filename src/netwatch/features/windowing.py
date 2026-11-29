@@ -21,6 +21,7 @@ from dataclasses import dataclass
 
 import pandas as pd
 
+from netwatch.features.cadence import CadenceTracker
 from netwatch.features.encoders import (
     DEFAULT_SUSPICIOUS_PATHS,
     NEUTRAL_INTERVAL_VARIANCE,
@@ -30,7 +31,10 @@ from netwatch.features.encoders import (
     suspicious_path_match,
 )
 from netwatch.features.novelty import NoveltyTracker, PairKind
-from netwatch.models import ConnectionEvent, FeatureWindow, WindowFeatures
+from netwatch.models import Cadence, ConnectionEvent, Destination, FeatureWindow, WindowFeatures
+
+# Longest destination sequence kept per window
+MAX_SEQUENCE_LENGTH = 64
 
 
 def window_start_for(timestamp: float, window_seconds: int) -> float:
@@ -70,6 +74,30 @@ def periodicity(events: Sequence[ConnectionEvent], min_events: int) -> float:
     return min(scores, default=NEUTRAL_INTERVAL_VARIANCE)
 
 
+def destination_sequence(
+    events: Iterable[ConnectionEvent], max_length: int = MAX_SEQUENCE_LENGTH
+) -> tuple[Destination, ...]:
+    """destinations in the order they were contacted, without immediate repeats"""
+    ordered = sorted(events, key=lambda e: (e.timestamp, e.remote_ip, e.remote_port))
+    sequence: list[Destination] = []
+    for event in ordered:
+        destination = Destination(event.remote_ip, event.remote_port)
+        if not sequence or sequence[-1] != destination:
+            sequence.append(destination)
+            if len(sequence) == max_length:
+                break
+    return tuple(sequence)
+
+
+def steady_contacts(
+    process_name: str, events: Sequence[ConnectionEvent], cadence: CadenceTracker
+) -> tuple[Cadence, ...]:
+    """record ``events`` in ``cadence``, then the peers among them it finds on a steady timer"""
+    cadence.observe_events(events)
+    found = (cadence.cadence(process_name, ip) for ip in sorted({e.remote_ip for e in events}))
+    return tuple(c for c in found if c is not None)
+
+
 def _representative_exe(events: Sequence[ConnectionEvent], patterns: Sequence[str]) -> str | None:
     """exe path to report for the window
 
@@ -103,14 +131,18 @@ class WindowBuilder:
         window_start: float,
         events: Sequence[ConnectionEvent],
         tracker: NoveltyTracker,
+        cadence: CadenceTracker | None = None,
     ) -> FeatureWindow:
-        """compute one window's features. Novelty is checked but not committed"""
+        """compute one window's features. Novelty is checked but not committed
+
+        The window's events are recorded in ``cadence``
+        """
         remote_ips = sorted({e.remote_ip for e in events})
         remote_ports = sorted({e.remote_port for e in events})
         new_ips = tracker.novel(process_name, PairKind.IP, remote_ips, window_start)
         new_ports = tracker.novel(process_name, PairKind.PORT, remote_ports, window_start)
         exe_path = _representative_exe(events, self.suspicious_paths)
-        # time of day at the window's midpoint, not at its start
+        # time of day at the window's midpoint
         hour_sin, hour_cos = cyclic_hour(window_start + self.window_seconds / 2)
 
         features = WindowFeatures(
@@ -135,6 +167,10 @@ class WindowBuilder:
             remote_ports=tuple(remote_ports),
             new_remote_ips=tuple(new_ips),
             new_remote_ports=tuple(new_ports),
+            destination_sequence=destination_sequence(events),
+            steady_contacts=()
+            if cadence is None
+            else steady_contacts(process_name, events, cadence),
         )
 
     def build(
@@ -143,6 +179,7 @@ class WindowBuilder:
         tracker: NoveltyTracker,
         *,
         update_tracker: bool = True,
+        cadence: CadenceTracker | None = None,
     ) -> list[FeatureWindow]:
         """build windows for ``events``, oldest first
 
@@ -153,14 +190,16 @@ class WindowBuilder:
                 computing it. Batch building (before a model exists) does this. The live monitor
                 passes ``False`` and commits only alert-free windows itself, so an alert's
                 destinations stay new unless the user labels the alert expected
+            cadence: contact times from earlier windows. Updated with ``events``.
 
         Order matters: what counts as new depends on everything committed before
         """
+        cadence = CadenceTracker() if cadence is None else cadence
         groups = group_events(events, self.window_seconds)
         windows: list[FeatureWindow] = []
         for window_start, process_name in sorted(groups):
             window = self.compute_window(
-                process_name, window_start, groups[(window_start, process_name)], tracker
+                process_name, window_start, groups[(window_start, process_name)], tracker, cadence
             )
             if update_tracker:
                 tracker.observe_window(window)

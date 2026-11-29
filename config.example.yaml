@@ -71,14 +71,21 @@ detectors:
     # Processes with fewer training windows share a global model
     min_windows_per_process: 50
     random_state: 42
-  # Layer 3 (planned): autoencoder reconstruction error
+  # Layer 3: autoencoder over window features, one network per process. Flags features that do not fit together how they normally do
   autoencoder:
-    enabled: false
+    enabled: true
     weight: 1.0
-  # Layer 4 (planned): next-destination sequence surprise
+    # Width of the network's middle layer (1-8). Narrower makes it stricter about how features go together
+    hidden_units: 3
+    # Processes with fewer training windows share a global network
+    min_windows_per_process: 50
+    random_state: 42
+  # Layer 4: destinations contacted out of their usual order, and timers spanning windows (slow beacons)
   sequence:
-    enabled: false
+    enabled: true
     weight: 1.0
+    # Processes with fewer training windows share a global model
+    min_windows_per_process: 50
 
 training:
   # `netwatch train` uses this many days of the most recent windows

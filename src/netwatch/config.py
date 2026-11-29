@@ -169,11 +169,42 @@ class IsolationForestConfig:
 
 
 @dataclass
-class PlannedDetectorConfig:
-    """settings placeholder for a detector layer that is not implemented yet"""
+class AutoencoderConfig:
+    """layer 3 detector settings"""
 
-    enabled: bool = False
+    enabled: bool = True
     weight: float = 1.0
+    hidden_units: int = 3
+    min_windows_per_process: int = 50
+    random_state: int = 42
+
+    def validate(self) -> None:
+        _require_weight(self.weight, "detectors.autoencoder.weight")
+        # 9 features go in
+        _require(
+            1 <= self.hidden_units <= 8,
+            "detectors.autoencoder.hidden_units must be within [1, 8]",
+        )
+        _require(
+            self.min_windows_per_process >= 10,
+            "detectors.autoencoder.min_windows_per_process must be >= 10",
+        )
+
+
+@dataclass
+class SequenceConfig:
+    """layer 4 detector settings"""
+
+    enabled: bool = True
+    weight: float = 1.0
+    min_windows_per_process: int = 50
+
+    def validate(self) -> None:
+        _require_weight(self.weight, "detectors.sequence.weight")
+        _require(
+            self.min_windows_per_process >= 10,
+            "detectors.sequence.min_windows_per_process must be >= 10",
+        )
 
 
 @dataclass
@@ -183,24 +214,27 @@ class DetectorsConfig:
     novelty: NoveltyDetectorConfig = field(default_factory=NoveltyDetectorConfig)
     baseline: BaselineDetectorConfig = field(default_factory=BaselineDetectorConfig)
     isolation_forest: IsolationForestConfig = field(default_factory=IsolationForestConfig)
-    autoencoder: PlannedDetectorConfig = field(default_factory=PlannedDetectorConfig)
-    sequence: PlannedDetectorConfig = field(default_factory=PlannedDetectorConfig)
+    autoencoder: AutoencoderConfig = field(default_factory=AutoencoderConfig)
+    sequence: SequenceConfig = field(default_factory=SequenceConfig)
+
+    @property
+    def layers(
+        self,
+    ) -> tuple[
+        NoveltyDetectorConfig,
+        BaselineDetectorConfig,
+        IsolationForestConfig,
+        AutoencoderConfig,
+        SequenceConfig,
+    ]:
+        """every detector's settings, in layer order"""
+        return (self.novelty, self.baseline, self.isolation_forest, self.autoencoder, self.sequence)
 
     def validate(self) -> None:
-        self.novelty.validate()
-        self.baseline.validate()
-        self.isolation_forest.validate()
-        # Fail at config time
-        for name in ("autoencoder", "sequence"):
-            _require_weight(getattr(self, name).weight, f"detectors.{name}.weight")
-            _require(
-                not getattr(self, name).enabled,
-                f"detectors.{name} is a planned detector layer and is not implemented yet. "
-                "Set enabled: false",
-            )
+        for layer in self.layers:
+            layer.validate()
         _require(
-            self.novelty.enabled or self.baseline.enabled or self.isolation_forest.enabled,
-            "at least one detector must be enabled",
+            any(layer.enabled for layer in self.layers), "at least one detector must be enabled"
         )
 
 
@@ -277,11 +311,10 @@ class Config:
             section.validate()
         # A percentile tops out at 1.0, so `weight * percentile` can only reach the alert
         # threshold when the weight does. With no such detector nothing could ever alert
-        detectors = self.detectors
         _require(
             any(
-                d.enabled and d.weight >= self.scoring.alert_threshold
-                for d in (detectors.novelty, detectors.baseline, detectors.isolation_forest)
+                layer.enabled and layer.weight >= self.scoring.alert_threshold
+                for layer in self.detectors.layers
             ),
             "no enabled detector has a weight of at least scoring.alert_threshold "
             f"({self.scoring.alert_threshold:g}), so nothing could ever raise an alert",

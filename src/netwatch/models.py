@@ -132,7 +132,8 @@ class FeatureWindow:
         new_remote_ips: subset of ``remote_ips`` that was new
         new_remote_ports: subset of ``remote_ports`` that was new
         destination_sequence: destinations in the order they were contacted
-        steady_contacts: peers contacted in this window that the process has been reaching on a steady timer
+        steady_contacts: peers contacted in this window that the process has been reaching on a
+            steady timer
     """
 
     process_name: str

@@ -1,6 +1,7 @@
 """Layer 3: autoencoder over window features
 
-A small neural network is trained to squeeze a window's features through a narrow middle layer and rebuild them.
+A small neural network is trained to squeeze a window's features through a narrow middle layer
+and rebuild them.
 
 Why a separate layer: a forest splits on one feature at a time. An autoencoder learns how
 features go together and it says which feature is out of step with the others, which a forest can't.

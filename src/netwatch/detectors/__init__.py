@@ -7,7 +7,8 @@
 
 2. :class:`IsolationForestDetector`: unusual *combinations* of window features
 3. :class:`AutoencoderDetector`: features that do not fit together the way they usually do
-4. :class:`SequenceDetector`: destinations contacted out of their usual order, and timers slower than one window
+4. :class:`SequenceDetector`: destinations contacted out of their usual order, and timers
+   slower than one window
 
 :func:`build_detectors` creates the detectors that are enabled in the ``detectors:`` config
 """

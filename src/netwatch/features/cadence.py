@@ -6,8 +6,8 @@ and reports the pairs whose gaps are similar.
 
 Contacts, not connections:
     A page load or a sync opens several connections to one peer within a few seconds. Those
-    count as one contact. 
-    (a connection following the previous one to the same peer within ``merge_seconds`` is part of the same contact)
+    count as one contact. (a connection following the previous one to the same peer within
+    ``merge_seconds`` is part of the same contact)
 
 Nothing is stored:
     The memory is rebuilt from the events table when a command starts

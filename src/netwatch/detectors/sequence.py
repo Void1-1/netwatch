@@ -13,7 +13,8 @@ its IMAP host, then its SMTP host). Malware inside such a process breaks the hab
 
     * the process's own: contacted in at least two training windows
     * new: flagged as new for the process by novelty memory when the window was built. All of
-      them count as one, so the model learns how often the process goes somewhere new (and circumstances around it).
+      them count as one, so the model learns how often the process goes somewhere new (and
+      circumstances around it).
     * the rest (familiar, but not seen enough in training to have habits). The model has
       nothing for these and skips the steps that touch them.
 
@@ -165,7 +166,8 @@ class SequenceDetector(Detector):
     """Per-process destination-order models with machine-wide fallback and timer checks
 
     Arguments:
-        min_windows_per_process: training windows with a sequence that a process needs to get its own model
+        min_windows_per_process: training windows with a sequence that a process needs to get
+            its own model
     """
 
     name = "sequence"
@@ -228,7 +230,7 @@ class SequenceDetector(Detector):
     def explain(self, window: FeatureWindow) -> list[str]:
         self._require_fitted()
         reasons = [
-            f"contacts {c.remote_ip} steadily, about every {_duration(c.period_seconds)} "
+            f"contacts {c.remote_ip} like clockwork, about every {_duration(c.period_seconds)} "
             "(possible beaconing)"
             for c in self.new_timers(window)
         ]
